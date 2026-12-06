@@ -1,0 +1,9 @@
+# Example per-project agent configuration loaded automatically when --cwd points here
+model: "anthropic/claude-sonnet-4-20250514"
+max_steps: 20
+max_budget_usd: 1.5
+verify_commands:
+  - "python -m unittest discover -s tests -v"
+custom_steps:
+  - "Keep all public functions typed with Python type annotations."
+  - "Add or update unit tests in tests/test_invoice.py for any behavior change."

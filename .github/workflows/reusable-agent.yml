@@ -1,0 +1,320 @@
+name: Reusable Mini SWE Agent
+
+on:
+  workflow_call:
+    inputs:
+      task:
+        description: "Task instructions for the agent"
+        required: true
+        type: string
+      mode:
+        description: "Execution mode: 'new-pr' (open a new PR) or 'pr-comment' (push to existing PR branch)"
+        required: false
+        default: "new-pr"
+        type: string
+      prompt_preset:
+        description: "Built-in prompt preset (default, bugfix, feature, pr_review)"
+        required: false
+        default: "default"
+        type: string
+      prompt_file:
+        description: "Optional custom system prompt file path"
+        required: false
+        default: ""
+        type: string
+      custom_steps:
+        description: "Newline-separated custom steps the agent must follow"
+        required: false
+        default: ""
+        type: string
+      verify_cmd:
+        description: "Newline-separated verification commands run before completion is accepted"
+        required: false
+        default: ""
+        type: string
+      setup_cmd:
+        description: "Optional shell command to install target repo dependencies before running the agent"
+        required: false
+        default: ""
+        type: string
+      working_directory:
+        description: "Subdirectory or repository root where the agent operates"
+        required: false
+        default: "."
+        type: string
+      model:
+        description: "LiteLLM model string (e.g. anthropic/claude-sonnet-4-20250514, gemini/gemini-2.5-pro, openai/gpt-4o)"
+        required: false
+        default: "anthropic/claude-sonnet-4-20250514"
+        type: string
+      max_steps:
+        description: "Maximum agent turns"
+        required: false
+        default: "25"
+        type: string
+      max_budget_usd:
+        description: "Maximum LLM spend cap in USD"
+        required: false
+        default: "2.0"
+        type: string
+      base_branch:
+        description: "Base branch for new PRs (defaults to repository default branch)"
+        required: false
+        default: ""
+        type: string
+      branch_prefix:
+        description: "Branch prefix for new PRs"
+        required: false
+        default: "agent/"
+        type: string
+      issue_number:
+        description: "Optional GitHub issue number linked to this run"
+        required: false
+        default: ""
+        type: string
+      pr_number:
+        description: "Existing PR number (required when mode == 'pr-comment')"
+        required: false
+        default: ""
+        type: string
+      pr_title:
+        description: "Optional title override for newly created PRs"
+        required: false
+        default: ""
+        type: string
+      pr_context:
+        description: "Optional PR diff / inline review comment context"
+        required: false
+        default: ""
+        type: string
+      comment_id:
+        description: "Optional review comment ID to reply to directly"
+        required: false
+        default: ""
+        type: string
+      comment_type:
+        description: "Comment type: 'issue_comment' or 'review_comment'"
+        required: false
+        default: "issue_comment"
+        type: string
+      agent_repo:
+        description: "Optional owner/repo hosting the mini-SWE-agent harness (leave empty when running in the same repo)"
+        required: false
+        default: ""
+        type: string
+      agent_ref:
+        description: "Git ref of agent_repo to check out"
+        required: false
+        default: "main"
+        type: string
+    secrets:
+      ANTHROPIC_API_KEY:
+        required: false
+      GEMINI_API_KEY:
+        required: false
+      OPENAI_API_KEY:
+        required: false
+      OPENROUTER_API_KEY:
+        required: false
+
+permissions:
+  contents: write
+  pull-requests: write
+  issues: write
+
+jobs:
+  run-agent:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+
+    steps:
+      - name: Checkout target repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Checkout PR head branch (pr-comment mode)
+        if: inputs.mode == 'pr-comment' && inputs.pr_number != ''
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PR_NUMBER: ${{ inputs.pr_number }}
+        run: |
+          PR_HEAD_REF=$(gh pr view "$PR_NUMBER" --json headRefName -q .headRefName)
+          echo "PR_HEAD_REF=$PR_HEAD_REF" >> "$GITHUB_ENV"
+          git fetch origin "$PR_HEAD_REF"
+          git checkout "$PR_HEAD_REF"
+
+      - name: Checkout external agent harness (cross-repo reuse)
+        if: inputs.agent_repo != ''
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ inputs.agent_repo }}
+          ref: ${{ inputs.agent_ref }}
+          path: ${{ runner.temp }}/mini-swe-agent
+
+      - name: Resolve agent harness path
+        run: |
+          if [ -n "${{ inputs.agent_repo }}" ]; then
+            echo "AGENT_HOME=${{ runner.temp }}/mini-swe-agent" >> "$GITHUB_ENV"
+          else
+            echo "AGENT_HOME=$GITHUB_WORKSPACE" >> "$GITHUB_ENV"
+          fi
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install agent dependencies
+        run: pip install -r "$AGENT_HOME/requirements.txt"
+
+      - name: Run optional target repo setup command
+        if: inputs.setup_cmd != ''
+        working-directory: ${{ inputs.working_directory }}
+        run: ${{ inputs.setup_cmd }}
+
+      - name: Prepare PR context file
+        if: inputs.mode == 'pr-comment' && inputs.pr_number != ''
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PR_NUMBER: ${{ inputs.pr_number }}
+          EXTRA_PR_CONTEXT: ${{ inputs.pr_context }}
+        run: |
+          CTX_FILE="$RUNNER_TEMP/pr-context.md"
+          {
+            echo "### PR #${PR_NUMBER} Metadata"
+            gh pr view "$PR_NUMBER" --json title,body,baseRefName,headRefName -q '"Title: " + .title + "\nBase: " + .baseRefName + " <- Head: " + .headRefName + "\n\nDescription:\n" + (.body // "")'
+            echo ""
+            if [ -n "$EXTRA_PR_CONTEXT" ]; then
+              echo "### Triggering Comment Context"
+              echo "$EXTRA_PR_CONTEXT"
+              echo ""
+            fi
+            echo "### Current PR Changed Files"
+            gh pr diff "$PR_NUMBER" --name-only || true
+          } > "$CTX_FILE"
+          echo "PR_CONTEXT_FILE=$CTX_FILE" >> "$GITHUB_ENV"
+
+      - name: Run Mini SWE Agent
+        id: agent
+        continue-on-error: true
+        env:
+          PYTHONPATH: ${{ env.AGENT_HOME }}
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+          AGENT_TASK: ${{ inputs.task }}
+          AGENT_CWD: ${{ inputs.working_directory }}
+          AGENT_MODEL: ${{ inputs.model }}
+          MAX_STEPS: ${{ inputs.max_steps }}
+          MAX_BUDGET_USD: ${{ inputs.max_budget_usd }}
+          AGENT_PROMPT_PRESET: ${{ inputs.prompt_preset }}
+          AGENT_PROMPT_FILE: ${{ inputs.prompt_file }}
+          AGENT_CUSTOM_STEPS: ${{ inputs.custom_steps }}
+          AGENT_VERIFY_CMD: ${{ inputs.verify_cmd }}
+          AGENT_PR_CONTEXT_FILE: ${{ env.PR_CONTEXT_FILE }}
+          AGENT_SUMMARY_FILE: ${{ runner.temp }}/agent-summary.md
+        run: python -m agent.main
+
+      - name: Commit changes and open new PR (new-pr mode)
+        if: inputs.mode == 'new-pr' && steps.agent.outcome == 'success'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          ISSUE_NUMBER: ${{ inputs.issue_number }}
+          PR_TITLE_INPUT: ${{ inputs.pr_title }}
+          BASE_BRANCH: ${{ inputs.base_branch || github.event.repository.default_branch }}
+          BRANCH_PREFIX: ${{ inputs.branch_prefix }}
+          SUMMARY_FILE: ${{ runner.temp }}/agent-summary.md
+        run: |
+          if [ -z "$(git status --porcelain)" ]; then
+            echo "No file changes were made. Skipping PR creation."
+            exit 0
+          fi
+
+          BRANCH="${BRANCH_PREFIX}run-${{ github.run_id }}"
+          git config user.name "mini-swe-agent[bot]"
+          git config user.email "mini-swe-agent[bot]@users.noreply.github.com"
+
+          git checkout -b "$BRANCH"
+          git add -A
+          git commit -m "chore(agent): automated changes for run ${{ github.run_id }}"
+          git push -u origin "$BRANCH"
+
+          if [ -n "$PR_TITLE_INPUT" ]; then
+            TITLE="$PR_TITLE_INPUT"
+          elif [ -n "$ISSUE_NUMBER" ]; then
+            TITLE="Fix #${ISSUE_NUMBER}: automated changes"
+          else
+            TITLE="Agent Task: Run ${{ github.run_id }}"
+          fi
+
+          BODY_FILE="$RUNNER_TEMP/pr-body.md"
+          if [ -f "$SUMMARY_FILE" ]; then
+            cat "$SUMMARY_FILE" > "$BODY_FILE"
+          else
+            echo "Automated PR generated by Mini SWE Agent." > "$BODY_FILE"
+          fi
+          if [ -n "$ISSUE_NUMBER" ]; then
+            printf "\n\nCloses #%s\n" "$ISSUE_NUMBER" >> "$BODY_FILE"
+          fi
+
+          PR_URL=$(gh pr create --title "$TITLE" --body-file "$BODY_FILE" --base "$BASE_BRANCH" --head "$BRANCH")
+          echo "Created PR: $PR_URL"
+
+          if [ -n "$ISSUE_NUMBER" ]; then
+            gh issue comment "$ISSUE_NUMBER" --body "Opened automated PR: $PR_URL"
+          fi
+
+      - name: Commit, push, and reply on PR (pr-comment mode)
+        if: inputs.mode == 'pr-comment' && inputs.pr_number != ''
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PR_NUMBER: ${{ inputs.pr_number }}
+          COMMENT_ID: ${{ inputs.comment_id }}
+          COMMENT_TYPE: ${{ inputs.comment_type }}
+          SUMMARY_FILE: ${{ runner.temp }}/agent-summary.md
+          AGENT_OUTCOME: ${{ steps.agent.outcome }}
+        run: |
+          REPLY_FILE="$RUNNER_TEMP/pr-reply.md"
+          if [ "$AGENT_OUTCOME" != "success" ]; then
+            echo "Mini SWE Agent did not complete successfully. Check workflow logs: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}" > "$REPLY_FILE"
+            if [ -f "$SUMMARY_FILE" ]; then
+              printf "\n\n" >> "$REPLY_FILE"
+              cat "$SUMMARY_FILE" >> "$REPLY_FILE"
+            fi
+          elif [ -z "$(git status --porcelain)" ]; then
+            echo "Mini SWE Agent completed without modifying any files." > "$REPLY_FILE"
+            if [ -f "$SUMMARY_FILE" ]; then
+              printf "\n\n" >> "$REPLY_FILE"
+              cat "$SUMMARY_FILE" >> "$REPLY_FILE"
+            fi
+          else
+            git config user.name "mini-swe-agent[bot]"
+            git config user.email "mini-swe-agent[bot]@users.noreply.github.com"
+            git add -A
+            git commit -m "fix(agent): address PR #${PR_NUMBER} review comment"
+            git push origin "$PR_HEAD_REF"
+            SHA=$(git rev-parse --short HEAD)
+
+            echo "Pushed fix in commit \`${SHA}\`." > "$REPLY_FILE"
+            if [ -f "$SUMMARY_FILE" ]; then
+              printf "\n\n" >> "$REPLY_FILE"
+              cat "$SUMMARY_FILE" >> "$REPLY_FILE"
+            fi
+          fi
+
+          if [ "$COMMENT_TYPE" = "review_comment" ] && [ -n "$COMMENT_ID" ]; then
+            gh api \
+              -X POST \
+              "repos/${{ github.repository }}/pulls/${PR_NUMBER}/comments/${COMMENT_ID}/replies" \
+              -F body=@"$REPLY_FILE" || gh pr comment "$PR_NUMBER" --body-file "$REPLY_FILE"
+          else
+            gh pr comment "$PR_NUMBER" --body-file "$REPLY_FILE"
+          fi
+
+      - name: Fail job if agent failed
+        if: steps.agent.outcome != 'success'
+        run: |
+          echo "Agent run failed."
+          exit 1
