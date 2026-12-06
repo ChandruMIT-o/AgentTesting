@@ -13,6 +13,26 @@ from agent.loop import MiniSWEAgent, render_summary_markdown
 from agent.prompts import PRESETS, load_system_prompt
 
 
+def _load_dotenv_files(search_dirs: list[Path]) -> None:
+    """Load .env and .env.local (without overriding existing env vars)."""
+    seen: set[Path] = set()
+    for base in search_dirs:
+        for name in (".env", ".env.local"):
+            env_file = (base / name).resolve()
+            if env_file in seen or not env_file.is_file():
+                continue
+            seen.add(env_file)
+            for raw_line in env_file.read_text(encoding="utf-8").splitlines():
+                line = raw_line.strip()
+                if not line or line.startswith("#") or "=" not in line:
+                    continue
+                key, _, value = line.partition("=")
+                key = key.strip()
+                value = value.strip().strip('"').strip("'")
+                if key and value and key not in os.environ:
+                    os.environ[key] = value
+
+
 def _load_yaml_config(config_path: Path) -> dict[str, Any]:
     if not config_path.is_file():
         return {}
@@ -76,8 +96,10 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
 
 
 def main(argv: list[str] | None = None) -> int:
+    _load_dotenv_files([Path.cwd(), Path(__file__).resolve().parent.parent])
     args = parse_args(argv)
     cwd = Path(args.cwd).resolve()
+    _load_dotenv_files([cwd])
 
     config_path = Path(args.config) if args.config else (cwd / ".agent.yml")
     cfg = _load_yaml_config(config_path)
