@@ -1,5 +1,5 @@
 # Example per-project agent configuration loaded automatically when --cwd points here
-model: "anthropic/claude-sonnet-4-20250514"
+model: "gemini/gemini-3-flash-preview"
 max_steps: 20
 max_budget_usd: 1.5
 verify_commands:

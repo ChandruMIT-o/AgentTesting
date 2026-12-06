@@ -37,7 +37,7 @@ class MiniSWEAgent:
 
     def __init__(
         self,
-        model: str = "anthropic/claude-sonnet-4-20250514",
+        model: str = "gemini/gemini-3-flash-preview",
         env: BashEnv | None = None,
         max_steps: int = 25,
         max_budget_usd: float | None = None,

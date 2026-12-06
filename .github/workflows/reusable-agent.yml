@@ -43,9 +43,9 @@ on:
         default: "."
         type: string
       model:
-        description: "LiteLLM model string (e.g. anthropic/claude-sonnet-4-20250514, gemini/gemini-2.5-pro, openai/gpt-4o)"
+        description: "LiteLLM model string (e.g. gemini/gemini-3-flash-preview, anthropic/claude-sonnet-4-20250514, openai/gpt-4o)"
         required: false
-        default: "anthropic/claude-sonnet-4-20250514"
+        default: "gemini/gemini-3-flash-preview"
         type: string
       max_steps:
         description: "Maximum agent turns"

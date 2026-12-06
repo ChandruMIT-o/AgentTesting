@@ -113,7 +113,7 @@ def main(argv: list[str] | None = None) -> int:
         return 1
 
     # Resolve model, steps, budget, timeout (CLI > env > .agent.yml > defaults)
-    model = args.model or cfg.get("model") or "anthropic/claude-sonnet-4-20250514"
+    model = args.model or cfg.get("model") or "gemini/gemini-3-flash-preview"
 
     env_max_steps = os.getenv("MAX_STEPS")
     max_steps = (

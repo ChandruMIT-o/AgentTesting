@@ -41,7 +41,7 @@ on:
       model:
         description: "LiteLLM model string"
         required: false
-        default: "anthropic/claude-sonnet-4-20250514"
+        default: "gemini/gemini-3-flash-preview"
         type: string
       max_steps:
         description: "Maximum agent turns"
