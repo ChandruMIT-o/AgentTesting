@@ -3,7 +3,19 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+import re
+import time
 from typing import Any, Protocol, Sequence
+
+RETRY_DELAY_RE = re.compile(r"(?:retry in|\"retryDelay\":\s*\")\s*([0-9]+(?:\.[0-9]+)?)s", re.IGNORECASE)
+
+
+def parse_retry_delay_seconds(error_text: str, default_seconds: float) -> float:
+    """Extract provider-suggested retry delay (e.g. Gemini 'retry in 23.2s' or retryDelay: '23s')."""
+    match = RETRY_DELAY_RE.search(error_text)
+    if not match:
+        return default_seconds
+    return min(float(match.group(1)) + 2.0, 120.0)
 
 
 @dataclass
@@ -22,13 +34,20 @@ class LLMClient(Protocol):
 class LiteLLMClient:
     """Thin wrapper around litellm.completion with cost and token extraction."""
 
-    def __init__(self, model: str, temperature: float = 0.0) -> None:
+    def __init__(
+        self,
+        model: str,
+        temperature: float = 0.0,
+        max_retries: int = 5,
+    ) -> None:
         self.model = model
         self.temperature = temperature
+        self.max_retries = max_retries
 
     def complete(self, messages: list[dict[str, str]]) -> LLMResponse:
         try:
             from litellm import completion  # type: ignore[import-not-found]
+            from litellm.exceptions import RateLimitError, ServiceUnavailableError  # type: ignore[import-not-found]
         except ImportError as exc:
             raise RuntimeError(
                 "litellm is required to call live models. Install it with: pip install -r requirements.txt"
@@ -42,7 +61,22 @@ class LiteLLMClient:
         if not any(tag in self.model.lower() for tag in ("gemini-3", "gemini-4")):
             kwargs["temperature"] = self.temperature
 
-        resp: Any = completion(**kwargs)
+        resp: Any = None
+        for attempt in range(self.max_retries + 1):
+            try:
+                resp = completion(**kwargs)
+                break
+            except (RateLimitError, ServiceUnavailableError) as exc:
+                if attempt >= self.max_retries:
+                    raise
+                backoff = min(15.0 * (2**attempt), 90.0)
+                delay = parse_retry_delay_seconds(str(exc), default_seconds=backoff)
+                print(
+                    f"[LLM Retry {attempt + 1}/{self.max_retries}] Rate-limited/transient error; "
+                    f"sleeping {delay:.1f}s before retrying...",
+                    flush=True,
+                )
+                time.sleep(delay)
         content = resp.choices[0].message.content or ""
 
         cost = 0.0

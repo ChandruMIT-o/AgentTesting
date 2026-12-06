@@ -83,7 +83,7 @@ class MiniSWEAgent:
 
             if self.verbose:
                 cost_str = f" | cost=${total_cost:.4f}" if total_cost > 0 else ""
-                print(f"\n--- Step {step}/{self.max_steps}{cost_str} ---\n{reply}")
+                print(f"\n--- Step {step}/{self.max_steps}{cost_str} ---\n{reply}", flush=True)
 
             if self.max_budget_usd is not None and total_cost > self.max_budget_usd:
                 reason = (
@@ -133,7 +133,7 @@ class MiniSWEAgent:
                     )
 
                 if self.verbose:
-                    print(f"\n[Verifier Gate Failed]\n{verify_feedback}")
+                    print(f"\n[Verifier Gate Failed]\n{verify_feedback}", flush=True)
                 messages.append({"role": "user", "content": verify_feedback})
                 continue
 

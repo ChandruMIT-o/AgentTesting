@@ -9,7 +9,7 @@ from pathlib import Path
 import yaml
 
 from agent.env import BashEnv
-from agent.llm import ScriptedLLMClient
+from agent.llm import ScriptedLLMClient, parse_retry_delay_seconds
 from agent.loop import MiniSWEAgent, render_summary_markdown
 from agent.prompts import DONE_SENTINEL, build_user_prompt, load_system_prompt
 
@@ -191,6 +191,13 @@ class TestMiniSWEAgentLoop(unittest.TestCase):
 
 
 class TestWorkflowYamlValidity(unittest.TestCase):
+    def test_parse_retry_delay_seconds(self) -> None:
+        msg1 = "Quota exceeded. Please retry in 23.264285668s."
+        self.assertAlmostEqual(parse_retry_delay_seconds(msg1, 15.0), 25.264285668, places=3)
+        msg2 = '{"retryDelay": "18s"}'
+        self.assertAlmostEqual(parse_retry_delay_seconds(msg2, 15.0), 20.0, places=3)
+        self.assertEqual(parse_retry_delay_seconds("no delay here", 15.0), 15.0)
+
     def test_github_workflows_are_valid_yaml(self) -> None:
         workflows_dir = REPO_ROOT / ".github" / "workflows"
         for filename in ("reusable-agent.yml", "agent.yml"):
