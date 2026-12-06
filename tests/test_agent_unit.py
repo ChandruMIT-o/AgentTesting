@@ -91,6 +91,7 @@ class TestMiniSWEAgentLoop(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             llm = ScriptedLLMClient(
                 [
+                    "Inspecting workspace.\n```bash\nls -la\n```",
                     f"Done prematurely.\n{DONE_SENTINEL}",
                     "Fixing missing flag file.\n```bash\necho ready > ready.txt\n```",
                     f"Now ready.\n{DONE_SENTINEL}",
@@ -99,7 +100,7 @@ class TestMiniSWEAgentLoop(unittest.TestCase):
             agent = MiniSWEAgent(
                 env=BashEnv(cwd=tmp),
                 llm_client=llm,
-                max_steps=5,
+                max_steps=6,
                 verify_commands=["test -f ready.txt"],
                 verbose=False,
             )
@@ -107,10 +108,47 @@ class TestMiniSWEAgentLoop(unittest.TestCase):
 
             self.assertTrue(result.success)
             self.assertTrue(result.verification_passed)
+            self.assertEqual(result.steps_taken, 4)
+            # Verify the failure feedback was sent to the LLM before turn 3
+            third_turn_messages = llm.recorded_messages[2]
+            self.assertIn("Completion rejected by automated verification gate", third_turn_messages[-1]["content"])
+
+    def test_rejects_done_sentinel_with_bash_blocks_in_same_turn(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            llm = ScriptedLLMClient(
+                [
+                    (
+                        "Step A\n```bash\necho a > a.txt\n```\n"
+                        "Step B\n```bash\necho b > b.txt\n```\n"
+                        f"All done!\n{DONE_SENTINEL}"
+                    ),
+                    "Doing one command properly.\n```bash\necho real > real.txt\n```",
+                    f"Created real.txt.\n{DONE_SENTINEL}",
+                ]
+            )
+            agent = MiniSWEAgent(env=BashEnv(cwd=tmp), llm_client=llm, max_steps=5, verbose=False)
+            result = agent.run("Create real.txt")
+
+            self.assertTrue(result.success)
             self.assertEqual(result.steps_taken, 3)
-            # Verify the failure feedback was sent to the LLM before turn 2
-            second_turn_messages = llm.recorded_messages[1]
-            self.assertIn("Completion rejected by automated verification gate", second_turn_messages[-1]["content"])
+            self.assertFalse((Path(tmp) / "a.txt").exists())
+            self.assertEqual((Path(tmp) / "real.txt").read_text(encoding="utf-8").strip(), "real")
+
+    def test_rejects_done_sentinel_without_any_commands_run(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            llm = ScriptedLLMClient(
+                [
+                    f"Already done without checking.\n{DONE_SENTINEL}",
+                    "Checking.\n```bash\necho ok > ok.txt\n```",
+                    f"Verified.\n{DONE_SENTINEL}",
+                ]
+            )
+            agent = MiniSWEAgent(env=BashEnv(cwd=tmp), llm_client=llm, max_steps=5, verbose=False)
+            result = agent.run("Create ok.txt")
+
+            self.assertTrue(result.success)
+            self.assertEqual(result.steps_taken, 3)
+            self.assertEqual((Path(tmp) / "ok.txt").read_text(encoding="utf-8").strip(), "ok")
 
     def test_budget_cap_aborts_run(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

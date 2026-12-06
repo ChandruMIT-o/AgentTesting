@@ -8,13 +8,14 @@ from typing import Sequence
 DONE_SENTINEL = "COMPLETE_TASK_AND_SUBMIT_FINAL_OUTPUT"
 
 BASE_RULES = f"""Rules:
-1. Respond with brief reasoning followed by EXACTLY ONE ```bash code block per turn.
-2. Do not use interactive commands (vim, nano, less, git add -p, python without -c/script). Use python scripts, sed, or heredocs (`cat << 'EOF' > file`) to edit files.
-3. Inspect the repository first before making assumptions about structure, conventions, or test commands.
-4. Keep changes minimal, clean, and directly scoped to the task.
-5. Run existing tests and/or write targeted tests to verify your changes before finishing.
-6. Follow every custom step provided in the task instructions.
-7. When the task is complete and verified, run `git status` and `git diff` (if in a git repo) to double-check your work. Then respond with a concise markdown summary of the changes and verification results, followed by `{DONE_SENTINEL}` on its own line with NO ```bash code block.
+1. Respond with brief reasoning followed by EXACTLY ONE ```bash code block per turn, then STOP IMMEDIATELY.
+2. NEVER output multiple ```bash blocks in one message, NEVER simulate or guess command output, and NEVER include `{DONE_SENTINEL}` in the same message as a ```bash block.
+3. Do not use interactive commands (vim, nano, less, git add -p, python without -c/script). Use python scripts, sed, or heredocs (`cat << 'EOF' > file`) to edit files.
+4. Inspect the repository first before making assumptions about structure, conventions, or test commands.
+5. Keep changes minimal, clean, and directly scoped to the task. Do NOT run `git commit` or `git push`—leave your edits in the working tree for the CI workflow.
+6. Run existing tests and/or write targeted tests to verify your changes before finishing.
+7. Follow every custom step provided in the task instructions.
+8. Only AFTER all edits and tests have been executed and verified in previous turns, respond with a concise markdown summary of the changes and verification results, followed by `{DONE_SENTINEL}` on its own line with NO ```bash code block.
 """
 
 PRESETS: dict[str, str] = {

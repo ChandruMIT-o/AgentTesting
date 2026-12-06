@@ -99,7 +99,27 @@ class MiniSWEAgent:
                     abort_reason="budget_exceeded",
                 )
 
+            matches = BASH_BLOCK_RE.findall(reply)
+
             if DONE_SENTINEL in reply:
+                if matches:
+                    feedback = (
+                        f"Format error: you included {len(matches)} ```bash block(s) AND {DONE_SENTINEL} "
+                        "in the same message. Nothing was executed. Output ONLY ONE ```bash block per turn "
+                        "and stop immediately to wait for real command output. Only output "
+                        f"{DONE_SENTINEL} in a separate final turn with NO ```bash blocks."
+                    )
+                    messages.append({"role": "user", "content": feedback})
+                    continue
+
+                if not commands_run:
+                    feedback = (
+                        f"Completion rejected: you output {DONE_SENTINEL} without running any bash commands yet. "
+                        "Inspect the repository, make the requested edits, and verify them with real commands first."
+                    )
+                    messages.append({"role": "user", "content": feedback})
+                    continue
+
                 verify_ok, verify_feedback = self._run_verification(step, commands_run)
                 if verify_ok:
                     cleaned_reply = reply.replace(DONE_SENTINEL, "").strip()
@@ -117,7 +137,6 @@ class MiniSWEAgent:
                 messages.append({"role": "user", "content": verify_feedback})
                 continue
 
-            matches = BASH_BLOCK_RE.findall(reply)
             if len(matches) != 1:
                 feedback = (
                     f"Format error: expected exactly 1 ```bash block, found {len(matches)}. "

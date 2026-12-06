@@ -34,11 +34,15 @@ class LiteLLMClient:
                 "litellm is required to call live models. Install it with: pip install -r requirements.txt"
             ) from exc
 
-        resp: Any = completion(
-            model=self.model,
-            messages=messages,
-            temperature=self.temperature,
-        )
+        kwargs: dict[str, Any] = {
+            "model": self.model,
+            "messages": messages,
+        }
+        # Gemini 3+ deprecates explicit temperature; only pass it for other models.
+        if not any(tag in self.model.lower() for tag in ("gemini-3", "gemini-4")):
+            kwargs["temperature"] = self.temperature
+
+        resp: Any = completion(**kwargs)
         content = resp.choices[0].message.content or ""
 
         cost = 0.0

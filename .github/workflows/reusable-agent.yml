@@ -217,6 +217,13 @@ jobs:
           AGENT_SUMMARY_FILE: ${{ runner.temp }}/agent-summary.md
         run: python -m agent.main
 
+      - name: Publish agent summary to job summary
+        if: always()
+        run: |
+          if [ -f "$RUNNER_TEMP/agent-summary.md" ]; then
+            cat "$RUNNER_TEMP/agent-summary.md" >> "$GITHUB_STEP_SUMMARY"
+          fi
+
       - name: Commit changes and open new PR (new-pr mode)
         if: inputs.mode == 'new-pr' && steps.agent.outcome == 'success'
         env:
@@ -227,7 +234,10 @@ jobs:
           BRANCH_PREFIX: ${{ inputs.branch_prefix }}
           SUMMARY_FILE: ${{ runner.temp }}/agent-summary.md
         run: |
-          if [ -z "$(git status --porcelain)" ]; then
+          HAS_UNCOMMITTED=$(git status --porcelain)
+          AHEAD_COUNT=$(git rev-list --count "origin/${BASE_BRANCH}..HEAD" 2>/dev/null || echo "0")
+
+          if [ -z "$HAS_UNCOMMITTED" ] && [ "$AHEAD_COUNT" = "0" ]; then
             echo "No file changes were made. Skipping PR creation."
             exit 0
           fi
@@ -237,8 +247,10 @@ jobs:
           git config user.email "mini-swe-agent[bot]@users.noreply.github.com"
 
           git checkout -b "$BRANCH"
-          git add -A
-          git commit -m "chore(agent): automated changes for run ${{ github.run_id }}"
+          if [ -n "$HAS_UNCOMMITTED" ]; then
+            git add -A
+            git commit -m "chore(agent): automated changes for run ${{ github.run_id }}"
+          fi
           git push -u origin "$BRANCH"
 
           if [ -n "$PR_TITLE_INPUT" ]; then
